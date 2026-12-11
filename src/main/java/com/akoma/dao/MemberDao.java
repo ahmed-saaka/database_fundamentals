@@ -13,6 +13,9 @@ public class MemberDao {
 
     public long create(Member member, long actorId) throws SQLException {
 
+        validateMember(member);
+        validateActorId(actorId);
+
         String sql = """
                 INSERT INTO member (
                     first_name, middle_name, last_name,
@@ -49,7 +52,11 @@ public class MemberDao {
                     statement.setBoolean(7, member.isActive());
 
                     try (ResultSet resultSet = statement.executeQuery()) {
-                        resultSet.next();
+                        if (!resultSet.next()) {
+                            throw new SQLException(
+                                    "Member insert did not return a generated member_id."
+                            );
+                        }
                         generatedId = resultSet.getLong("member_id");
                     }
                 }
@@ -57,8 +64,8 @@ public class MemberDao {
                 connection.commit();
                 return generatedId;
 
-            } catch (SQLException exception) {
-                connection.rollback();
+            } catch (SQLException | RuntimeException exception) {
+                rollbackPreservingOriginal(connection, exception);
                 throw exception;
             }
         }
@@ -102,6 +109,12 @@ public class MemberDao {
     }
 
     public boolean update(Member member, long actorId) throws SQLException {
+
+        validateMember(member);
+        if (member.getMemberId() <= 0) {
+            throw new IllegalArgumentException("Member ID must be positive.");
+        }
+        validateActorId(actorId);
 
         String sql = """
                 UPDATE member
@@ -148,14 +161,19 @@ public class MemberDao {
                 connection.commit();
                 return rowsUpdated > 0;
 
-            } catch (SQLException exception) {
-                connection.rollback();
+            } catch (SQLException | RuntimeException exception) {
+                rollbackPreservingOriginal(connection, exception);
                 throw exception;
             }
         }
     }
 
     public boolean delete(long memberId, long actorId) throws SQLException {
+
+        if (memberId <= 0) {
+            throw new IllegalArgumentException("Member ID must be positive.");
+        }
+        validateActorId(actorId);
 
         // Members are deactivated rather than physically deleted.
         String sql = """
@@ -184,10 +202,39 @@ public class MemberDao {
                 connection.commit();
                 return rowsUpdated > 0;
 
-            } catch (SQLException exception) {
-                connection.rollback();
+            } catch (SQLException | RuntimeException exception) {
+                rollbackPreservingOriginal(connection, exception);
                 throw exception;
             }
+        }
+    }
+
+    private void validateMember(Member member) {
+        if (member == null) {
+            throw new IllegalArgumentException("Member must not be null.");
+        }
+        if (member.getFirstName() == null || member.getFirstName().isBlank()) {
+            throw new IllegalArgumentException("Member first name is required.");
+        }
+        if (member.getLastName() == null || member.getLastName().isBlank()) {
+            throw new IllegalArgumentException("Member last name is required.");
+        }
+    }
+
+    private void validateActorId(long actorId) {
+        if (actorId <= 0) {
+            throw new IllegalArgumentException("Actor ID must be positive.");
+        }
+    }
+
+    private void rollbackPreservingOriginal(
+            Connection connection,
+            Throwable originalException
+    ) {
+        try {
+            connection.rollback();
+        } catch (SQLException rollbackException) {
+            originalException.addSuppressed(rollbackException);
         }
     }
 

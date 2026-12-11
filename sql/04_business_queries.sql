@@ -162,14 +162,15 @@ ORDER BY
 
 
 -- ============================================================
--- QUESTION 3: MEMBER ATTENDANCE REPORT
--- Which members did not attend any class during a period?
--- Includes members who have never attended a class.
+-- QUESTION 3: MEMBER BOOKING ACTIVITY
+-- Which members have made no booking in the last 30 days?
+-- Includes members who have never booked.
+-- Reference date: 28 February 2025.
 -- ============================================================
 
 WITH report_period AS (
     SELECT
-        DATE '2025-02-01' AS start_date,
+        (DATE '2025-02-28' - 29) AS start_date,
         DATE '2025-03-01' AS end_date
 )
 SELECT
@@ -189,26 +190,14 @@ FROM member m
 
 WHERE NOT EXISTS (
     SELECT 1
-
     FROM booking b
-
-    JOIN attendance a
-        ON a.booking_id = b.booking_id
-
-    JOIN class_session cs
-        ON cs.session_id = b.session_id
-
     CROSS JOIN report_period rp
-
     WHERE b.member_id = m.member_id
-      AND a.attendance_status = 'ATTENDED'
-
-      AND cs.start_time >= (
+      AND b.booking_datetime >= (
           rp.start_date::TIMESTAMP
           AT TIME ZONE 'Africa/Accra'
       )
-
-      AND cs.start_time < (
+      AND b.booking_datetime < (
           rp.end_date::TIMESTAMP
           AT TIME ZONE 'Africa/Accra'
       )
@@ -318,8 +307,7 @@ ORDER BY cs.start_time DESC;
 
 WITH search_parameters AS (
     SELECT
-        'Yaa'::VARCHAR AS first_name,
-        'Boateng'::VARCHAR AS last_name,
+        'yaa.b@example.com'::VARCHAR AS member_email,
         DATE '2025-02-01' AS reference_date
 )
 SELECT
@@ -343,8 +331,7 @@ SELECT
 FROM search_parameters sp
 
 JOIN member m
-    ON LOWER(m.first_name) = LOWER(sp.first_name)
-   AND LOWER(m.last_name) = LOWER(sp.last_name)
+    ON LOWER(m.email) = LOWER(sp.member_email)
 
 JOIN member_plan_history mph
     ON mph.member_id = m.member_id

@@ -21,20 +21,32 @@ class MemberDaoTest {
         List<Member> members = memberDao.findAll();
 
         assertNotNull(members);
-
-        System.out.println("Members retrieved: " + members.size());
+        assertTrue(
+                java.util.stream.IntStream.range(1, members.size())
+                        .allMatch(i -> members.get(i - 1).getMemberId()
+                                <= members.get(i).getMemberId()),
+                "Members should be returned in member_id order."
+        );
     }
 
+
     @Test
-    void shouldRetrieveMemberById() throws SQLException {
+    void shouldRejectMemberWithoutRequiredNameBeforeDatabaseAccess() {
+        Member invalidMember = new Member(
+                0,
+                " ",
+                null,
+                "Mensah",
+                null,
+                null,
+                null,
+                true
+        );
 
-        MemberDao memberDao = new MemberDao();
-
-        Member member = memberDao.findById(12);
-
-        assertNotNull(member);
-        assertEquals("Esi", member.getFirstName());
-        assertEquals("Quaye", member.getLastName());
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MemberDao().create(invalidMember, 1L)
+        );
     }
 
     @Test
@@ -70,45 +82,48 @@ class MemberDaoTest {
 
         assertTrue(generatedId > 0);
 
-        // READ
-        Member savedMember = memberDao.findById(generatedId);
+        try {
+            // READ
+            Member savedMember = memberDao.findById(generatedId);
 
-        assertNotNull(savedMember);
-        assertEquals("Kwame", savedMember.getFirstName());
-        assertTrue(savedMember.isActive());
+            assertNotNull(savedMember);
+            assertEquals("Kwame", savedMember.getFirstName());
+            assertTrue(savedMember.isActive());
 
-        // UPDATE
-        Member updatedMember = new Member(
-                generatedId,
-                "Kwame",
-                null,
-                "Asare",
-                email,
-                "0241111111",
-                savedMember.getDateJoined(),
-                true
-        );
+            // UPDATE
+            Member updatedMember = new Member(
+                    generatedId,
+                    "Kwame",
+                    null,
+                    "Asare",
+                    email,
+                    "0241111111",
+                    savedMember.getDateJoined(),
+                    true
+            );
 
-        boolean updated = memberDao.update(updatedMember, 1L);
+            assertTrue(memberDao.update(updatedMember, 1L));
 
-        assertTrue(updated);
+            Member retrievedMember = memberDao.findById(generatedId);
 
-        Member retrievedMember = memberDao.findById(generatedId);
+            assertNotNull(retrievedMember);
+            assertEquals("Asare", retrievedMember.getLastName());
+            assertEquals("0241111111", retrievedMember.getPhone());
 
-        assertNotNull(retrievedMember);
-        assertEquals("Asare", retrievedMember.getLastName());
-        assertEquals("0241111111", retrievedMember.getPhone());
+            // DELETE (SOFT DELETE)
+            assertTrue(memberDao.delete(generatedId, 1L));
 
-        // DELETE (SOFT DELETE)
-        boolean deleted = memberDao.delete(generatedId, 1L);
+            Member deactivatedMember = memberDao.findById(generatedId);
 
-        assertTrue(deleted);
-
-        Member deactivatedMember = memberDao.findById(generatedId);
-
-        assertNotNull(deactivatedMember);
-        assertFalse(deactivatedMember.isActive());
-
-        System.out.println("Member CRUD operations completed successfully.");
+            assertNotNull(deactivatedMember);
+            assertFalse(deactivatedMember.isActive());
+        } finally {
+            // Preserve the historical row but ensure it is not left active
+            // if an assertion fails before the soft-delete assertion.
+            Member remainingMember = memberDao.findById(generatedId);
+            if (remainingMember != null && remainingMember.isActive()) {
+                memberDao.delete(generatedId, 1L);
+            }
+        }
     }
 }

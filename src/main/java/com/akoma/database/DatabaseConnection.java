@@ -24,7 +24,7 @@ public final class DatabaseConnection {
 
         if (url == null || username == null || password == null) {
             throw new IllegalStateException(
-                    "Database configuration is missing from the .env file."
+                    "Database configuration is missing. Set AKOMA_DB_URL, AKOMA_DB_USER, and AKOMA_DB_PASSWORD in the environment or local .env file."
             );
         }
 

@@ -24,6 +24,11 @@ public class ClassSessionDao {
             long actorId
     ) throws SQLException {
 
+        validateSession(session, actorId);
+        if (trainerId <= 0) {
+            throw new IllegalArgumentException("Trainer ID must be positive.");
+        }
+
         if (!"DRAFT".equals(session.getSessionStatus())
                 && !"SCHEDULED".equals(session.getSessionStatus())) {
             throw new IllegalArgumentException(
@@ -79,7 +84,11 @@ public class ClassSessionDao {
                     statement.setString(7, session.getMeetingUrl());
 
                     try (ResultSet resultSet = statement.executeQuery()) {
-                        resultSet.next();
+                        if (!resultSet.next()) {
+                            throw new SQLException(
+                                    "Session insert did not return a generated session_id."
+                            );
+                        }
                         generatedId = resultSet.getLong("session_id");
                     }
                 }
@@ -108,8 +117,8 @@ public class ClassSessionDao {
                 connection.commit();
                 return generatedId;
 
-            } catch (SQLException exception) {
-                connection.rollback();
+            } catch (SQLException | RuntimeException exception) {
+                rollbackPreservingOriginal(connection, exception);
                 throw exception;
             }
         }
@@ -173,6 +182,11 @@ public class ClassSessionDao {
             long actorId
     ) throws SQLException {
 
+        validateSession(session, actorId);
+        if (session.getSessionId() <= 0) {
+            throw new IllegalArgumentException("Session ID must be positive.");
+        }
+
         String sql = """
                 UPDATE class_session
                 SET class_type_id = ?,
@@ -220,8 +234,8 @@ public class ClassSessionDao {
                 connection.commit();
                 return rowsUpdated > 0;
 
-            } catch (SQLException exception) {
-                connection.rollback();
+            } catch (SQLException | RuntimeException exception) {
+                rollbackPreservingOriginal(connection, exception);
                 throw exception;
             }
         }
@@ -232,6 +246,13 @@ public class ClassSessionDao {
             long sessionId,
             long actorId
     ) throws SQLException {
+
+        if (sessionId <= 0) {
+            throw new IllegalArgumentException("Session ID must be positive.");
+        }
+        if (actorId <= 0) {
+            throw new IllegalArgumentException("Actor ID must be positive.");
+        }
 
         String sql = """
                 UPDATE class_session
@@ -259,10 +280,73 @@ public class ClassSessionDao {
                 connection.commit();
                 return rowsUpdated > 0;
 
-            } catch (SQLException exception) {
-                connection.rollback();
+            } catch (SQLException | RuntimeException exception) {
+                rollbackPreservingOriginal(connection, exception);
                 throw exception;
             }
+        }
+    }
+
+    private void validateSession(
+            ClassSession session,
+            long actorId
+    ) {
+        if (session == null) {
+            throw new IllegalArgumentException("Class session must not be null.");
+        }
+        if (actorId <= 0) {
+            throw new IllegalArgumentException("Actor ID must be positive.");
+        }
+        if (session.getClassTypeId() <= 0) {
+            throw new IllegalArgumentException("Class type ID must be positive.");
+        }
+        if (session.getStartTime() == null || session.getEndTime() == null
+                || !session.getEndTime().isAfter(session.getStartTime())) {
+            throw new IllegalArgumentException(
+                    "Session end time must be after its start time."
+            );
+        }
+        if (session.getCapacity() <= 0) {
+            throw new IllegalArgumentException("Session capacity must be positive.");
+        }
+
+        String deliveryMode = session.getDeliveryMode();
+        if ("IN_PERSON".equals(deliveryMode)) {
+            if (session.getRoomId() == null || session.getRoomId() <= 0
+                    || session.getMeetingUrl() != null) {
+                throw new IllegalArgumentException(
+                        "An in-person session requires a room and no meeting URL."
+                );
+            }
+        } else if ("VIRTUAL".equals(deliveryMode)) {
+            if (session.getRoomId() != null
+                    || session.getMeetingUrl() == null
+                    || session.getMeetingUrl().isBlank()) {
+                throw new IllegalArgumentException(
+                        "A virtual session requires a meeting URL and no room."
+                );
+            }
+        } else {
+            throw new IllegalArgumentException(
+                    "Delivery mode must be IN_PERSON or VIRTUAL."
+            );
+        }
+
+        if (session.getSessionStatus() == null
+                || !List.of("DRAFT", "SCHEDULED", "COMPLETED", "CANCELLED")
+                        .contains(session.getSessionStatus())) {
+            throw new IllegalArgumentException("Session status is invalid.");
+        }
+    }
+
+    private void rollbackPreservingOriginal(
+            Connection connection,
+            Throwable originalException
+    ) {
+        try {
+            connection.rollback();
+        } catch (SQLException rollbackException) {
+            originalException.addSuppressed(rollbackException);
         }
     }
 

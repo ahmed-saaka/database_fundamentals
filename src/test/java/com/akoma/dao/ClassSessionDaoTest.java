@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,6 +36,32 @@ class ClassSessionDaoTest {
                 );
             }
         }
+    }
+
+
+    @Test
+    void shouldRejectInvalidCapacityBeforeDatabaseAccess() {
+        OffsetDateTime startTime = OffsetDateTime.now().plusYears(1).withNano(0);
+        ClassSession invalidSession = new ClassSession(
+                0L,
+                HIIT_CLASS_TYPE_ID,
+                null,
+                startTime,
+                startTime.plusHours(1),
+                0,
+                "VIRTUAL",
+                "https://example.com/meet/invalid",
+                "DRAFT"
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> classSessionDao.create(
+                        invalidSession,
+                        DANIEL_TRAINER_ID,
+                        FRONT_DESK_ACTOR_ID
+                )
+        );
     }
 
     @Test

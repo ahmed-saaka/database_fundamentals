@@ -15,7 +15,7 @@ The project also includes an Entity Relationship Diagram (ERD), a written databa
 - JDBC — database connectivity.
 - Maven — dependency and build management.
 - JUnit 5 — automated testing.
-- Visual Studio Code — Java development environment.
+- IntelliJ IDEA — Java development environment.
 - draw.io — ERD design.
 
 ## 3. Project Structure
@@ -64,7 +64,7 @@ db-fundamentals-a-akoma-fitness-studio/
 │                   └── database/
 │                       └── DatabaseConnectionTest.java
 │
-├── .env
+├── .env.example
 ├── .gitignore
 ├── AKOMA_ERD.drawio
 ├── BUSINESS_QUESTIONS.md
@@ -187,15 +187,7 @@ The project was tested using:
 mvn clean test
 ```
 
-The recorded test result was:
-
-- Tests run: 6
-- Failures: 0
-- Errors: 0
-- Skipped: 0
-- Build result: SUCCESS
-
-These tests cover the implemented Java connection and DAO functionality. They should not be interpreted as automated verification of every database trigger or business constraint.
+The tests cover the implemented Java connection and DAO functionality, including basic input validation. Run the command above against a configured test database to obtain the current result. These tests should not be interpreted as automated verification of every database trigger or business constraint.
 
 ## 9. Running the Project
 
@@ -225,10 +217,10 @@ The first script creates the database structures and constraints. The second ins
 
 ### Step 3: Configure database credentials
 
-Create a local `.env` file in the project root with the following variables:
+Copy `.env.example` to a local file named `.env` in the project root, then set your PostgreSQL credentials:
 
 ```env
-AKOMA_DB_URL=jdbc:postgresql://localhost:5432/your_database_name
+AKOMA_DB_URL=jdbc:postgresql://localhost:5432/akoma_fitness
 AKOMA_DB_USER=your_database_username
 AKOMA_DB_PASSWORD=your_database_password
 ```
