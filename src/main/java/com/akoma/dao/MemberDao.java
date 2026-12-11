@@ -4,23 +4,69 @@ package com.akoma.dao;
 import com.akoma.database.DatabaseConnection;
 import com.akoma.model.Member;
 
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import java.sql.*;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
 public class MemberDao {
 
-    public List<Member> findAll() throws SQLException {
+    public long create(Member member, long actorId) throws SQLException {
 
         String sql = """
-                SELECT member_id, first_name, middle_name,
-                       last_name, email, phone, date_joined, is_active
-                FROM member
-                ORDER BY member_id
+                INSERT INTO member (
+                    first_name, middle_name, last_name,
+                    email, phone, date_joined, is_active
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                RETURNING member_id
                 """;
+
+        try (Connection connection = DatabaseConnection.getConnection()) {
+
+            connection.setAutoCommit(false);
+
+            try {
+                setActorContext(connection, actorId);
+
+                long generatedId;
+
+                try (PreparedStatement statement =
+                             connection.prepareStatement(sql)) {
+
+                    statement.setString(1, member.getFirstName());
+                    statement.setString(2, member.getMiddleName());
+                    statement.setString(3, member.getLastName());
+                    statement.setString(4, member.getEmail());
+                    statement.setString(5, member.getPhone());
+
+                    if (member.getDateJoined() != null) {
+                        statement.setObject(6, member.getDateJoined());
+                    } else {
+                        statement.setNull(6, Types.DATE);
+                    }
+
+                    statement.setBoolean(7, member.isActive());
+
+                    try (ResultSet resultSet = statement.executeQuery()) {
+                        resultSet.next();
+                        generatedId = resultSet.getLong("member_id");
+                    }
+                }
+
+                connection.commit();
+                return generatedId;
+
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
+    public List<Member> findAll() throws SQLException {
+
+        String sql = "SELECT * FROM member ORDER BY member_id";
 
         List<Member> members = new ArrayList<>();
 
@@ -29,21 +75,7 @@ public class MemberDao {
              ResultSet resultSet = statement.executeQuery()) {
 
             while (resultSet.next()) {
-
-                Member member = new Member(
-                        resultSet.getLong("member_id"),
-                        resultSet.getString("first_name"),
-                        resultSet.getString("middle_name"),
-                        resultSet.getString("last_name"),
-                        resultSet.getString("email"),
-                        resultSet.getString("phone"),
-                        resultSet.getDate("date_joined") == null
-                                ? null
-                                : resultSet.getDate("date_joined").toLocalDate(),
-                        resultSet.getBoolean("is_active")
-                );
-
-                members.add(member);
+                members.add(mapMember(resultSet));
             }
         }
 
@@ -52,12 +84,7 @@ public class MemberDao {
 
     public Member findById(long memberId) throws SQLException {
 
-        String sql = """
-                SELECT member_id, first_name, middle_name,
-                       last_name, email, phone, date_joined, is_active
-                FROM member
-                WHERE member_id = ?
-                """;
+        String sql = "SELECT * FROM member WHERE member_id = ?";
 
         try (Connection connection = DatabaseConnection.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
@@ -65,24 +92,135 @@ public class MemberDao {
             statement.setLong(1, memberId);
 
             try (ResultSet resultSet = statement.executeQuery()) {
-
                 if (resultSet.next()) {
-                    return new Member(
-                            resultSet.getLong("member_id"),
-                            resultSet.getString("first_name"),
-                            resultSet.getString("middle_name"),
-                            resultSet.getString("last_name"),
-                            resultSet.getString("email"),
-                            resultSet.getString("phone"),
-                            resultSet.getDate("date_joined") == null
-                                    ? null
-                                    : resultSet.getDate("date_joined").toLocalDate(),
-                            resultSet.getBoolean("is_active")
-                    );
+                    return mapMember(resultSet);
                 }
             }
         }
 
         return null;
+    }
+
+    public boolean update(Member member, long actorId) throws SQLException {
+
+        String sql = """
+                UPDATE member
+                SET first_name = ?,
+                    middle_name = ?,
+                    last_name = ?,
+                    email = ?,
+                    phone = ?,
+                    date_joined = ?,
+                    is_active = ?
+                WHERE member_id = ?
+                """;
+
+        try (Connection connection = DatabaseConnection.getConnection()) {
+
+            connection.setAutoCommit(false);
+
+            try {
+                setActorContext(connection, actorId);
+
+                int rowsUpdated;
+
+                try (PreparedStatement statement =
+                             connection.prepareStatement(sql)) {
+
+                    statement.setString(1, member.getFirstName());
+                    statement.setString(2, member.getMiddleName());
+                    statement.setString(3, member.getLastName());
+                    statement.setString(4, member.getEmail());
+                    statement.setString(5, member.getPhone());
+
+                    if (member.getDateJoined() != null) {
+                        statement.setObject(6, member.getDateJoined());
+                    } else {
+                        statement.setNull(6, Types.DATE);
+                    }
+
+                    statement.setBoolean(7, member.isActive());
+                    statement.setLong(8, member.getMemberId());
+
+                    rowsUpdated = statement.executeUpdate();
+                }
+
+                connection.commit();
+                return rowsUpdated > 0;
+
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
+    public boolean delete(long memberId, long actorId) throws SQLException {
+
+        // Members are deactivated rather than physically deleted.
+        String sql = """
+                UPDATE member
+                SET is_active = FALSE
+                WHERE member_id = ?
+                  AND is_active = TRUE
+                """;
+
+        try (Connection connection = DatabaseConnection.getConnection()) {
+
+            connection.setAutoCommit(false);
+
+            try {
+                setActorContext(connection, actorId);
+
+                int rowsUpdated;
+
+                try (PreparedStatement statement =
+                             connection.prepareStatement(sql)) {
+
+                    statement.setLong(1, memberId);
+                    rowsUpdated = statement.executeUpdate();
+                }
+
+                connection.commit();
+                return rowsUpdated > 0;
+
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
+    private void setActorContext(
+            Connection connection, long actorId) throws SQLException {
+
+        String sql = "SELECT set_config('app.actor_id', ?, true)";
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement(sql)) {
+
+            statement.setString(1, String.valueOf(actorId));
+            statement.execute();
+        }
+    }
+
+    private Member mapMember(ResultSet resultSet) throws SQLException {
+
+        Date joinedDate = resultSet.getDate("date_joined");
+
+        LocalDate dateJoined = joinedDate == null
+                ? null
+                : joinedDate.toLocalDate();
+
+        return new Member(
+                resultSet.getLong("member_id"),
+                resultSet.getString("first_name"),
+                resultSet.getString("middle_name"),
+                resultSet.getString("last_name"),
+                resultSet.getString("email"),
+                resultSet.getString("phone"),
+                dateJoined,
+                resultSet.getBoolean("is_active")
+        );
     }
 }

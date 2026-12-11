@@ -8,11 +8,114 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
 public class ClassSessionDao {
 
+    // CREATE
+    // Creates a DRAFT session, assigns a trainer, and then
+    // changes it to the requested status within one transaction.
+    public long create(
+            ClassSession session,
+            long trainerId,
+            long actorId
+    ) throws SQLException {
+
+        if (!"DRAFT".equals(session.getSessionStatus())
+                && !"SCHEDULED".equals(session.getSessionStatus())) {
+            throw new IllegalArgumentException(
+                    "A new session must have DRAFT or SCHEDULED status."
+            );
+        }
+
+        String insertSql = """
+                INSERT INTO class_session (
+                    class_type_id, room_id, start_time, end_time,
+                    capacity, delivery_mode, meeting_url, session_status
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT')
+                RETURNING session_id
+                """;
+
+        String assignmentSql = """
+                INSERT INTO session_trainer (session_id, trainer_id)
+                VALUES (?, ?)
+                """;
+
+        String scheduleSql = """
+                UPDATE class_session
+                SET session_status = ?
+                WHERE session_id = ?
+                """;
+
+        try (Connection connection = DatabaseConnection.getConnection()) {
+
+            connection.setAutoCommit(false);
+
+            try {
+                setActorContext(connection, actorId);
+
+                long generatedId;
+
+                // Insert the session as DRAFT first.
+                try (PreparedStatement statement =
+                             connection.prepareStatement(insertSql)) {
+
+                    statement.setLong(1, session.getClassTypeId());
+
+                    if (session.getRoomId() == null) {
+                        statement.setNull(2, Types.BIGINT);
+                    } else {
+                        statement.setLong(2, session.getRoomId());
+                    }
+
+                    statement.setObject(3, session.getStartTime());
+                    statement.setObject(4, session.getEndTime());
+                    statement.setInt(5, session.getCapacity());
+                    statement.setString(6, session.getDeliveryMode());
+                    statement.setString(7, session.getMeetingUrl());
+
+                    try (ResultSet resultSet = statement.executeQuery()) {
+                        resultSet.next();
+                        generatedId = resultSet.getLong("session_id");
+                    }
+                }
+
+                // Assign the trainer before scheduling.
+                try (PreparedStatement statement =
+                             connection.prepareStatement(assignmentSql)) {
+
+                    statement.setLong(1, generatedId);
+                    statement.setLong(2, trainerId);
+                    statement.executeUpdate();
+                }
+
+                // Schedule only after a trainer has been assigned.
+                if ("SCHEDULED".equals(session.getSessionStatus())) {
+
+                    try (PreparedStatement statement =
+                                 connection.prepareStatement(scheduleSql)) {
+
+                        statement.setString(1, "SCHEDULED");
+                        statement.setLong(2, generatedId);
+                        statement.executeUpdate();
+                    }
+                }
+
+                connection.commit();
+                return generatedId;
+
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
+    // READ ALL
     public List<ClassSession> findAll() throws SQLException {
 
         String sql = """
@@ -30,32 +133,179 @@ public class ClassSessionDao {
              ResultSet resultSet = statement.executeQuery()) {
 
             while (resultSet.next()) {
-
-                long roomValue = resultSet.getLong("room_id");
-                Long roomId = resultSet.wasNull() ? null : roomValue;
-
-                ClassSession session = new ClassSession(
-                        resultSet.getLong("session_id"),
-                        resultSet.getLong("class_type_id"),
-                        roomId,
-                        resultSet.getObject(
-                                "start_time",
-                                java.time.OffsetDateTime.class
-                        ),
-                        resultSet.getObject(
-                                "end_time",
-                                java.time.OffsetDateTime.class
-                        ),
-                        resultSet.getInt("capacity"),
-                        resultSet.getString("delivery_mode"),
-                        resultSet.getString("meeting_url"),
-                        resultSet.getString("session_status")
-                );
-
-                sessions.add(session);
+                sessions.add(mapSession(resultSet));
             }
         }
 
         return sessions;
+    }
+
+    // READ ONE
+    public ClassSession findById(long sessionId) throws SQLException {
+
+        String sql = """
+                SELECT session_id, class_type_id, room_id,
+                       start_time, end_time, capacity,
+                       delivery_mode, meeting_url, session_status
+                FROM class_session
+                WHERE session_id = ?
+                """;
+
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+
+            statement.setLong(1, sessionId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+
+                if (resultSet.next()) {
+                    return mapSession(resultSet);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // UPDATE
+    public boolean update(
+            ClassSession session,
+            long actorId
+    ) throws SQLException {
+
+        String sql = """
+                UPDATE class_session
+                SET class_type_id = ?,
+                    room_id = ?,
+                    start_time = ?,
+                    end_time = ?,
+                    capacity = ?,
+                    delivery_mode = ?,
+                    meeting_url = ?,
+                    session_status = ?
+                WHERE session_id = ?
+                """;
+
+        try (Connection connection = DatabaseConnection.getConnection()) {
+
+            connection.setAutoCommit(false);
+
+            try {
+                setActorContext(connection, actorId);
+
+                int rowsUpdated;
+
+                try (PreparedStatement statement =
+                             connection.prepareStatement(sql)) {
+
+                    statement.setLong(1, session.getClassTypeId());
+
+                    if (session.getRoomId() == null) {
+                        statement.setNull(2, Types.BIGINT);
+                    } else {
+                        statement.setLong(2, session.getRoomId());
+                    }
+
+                    statement.setObject(3, session.getStartTime());
+                    statement.setObject(4, session.getEndTime());
+                    statement.setInt(5, session.getCapacity());
+                    statement.setString(6, session.getDeliveryMode());
+                    statement.setString(7, session.getMeetingUrl());
+                    statement.setString(8, session.getSessionStatus());
+                    statement.setLong(9, session.getSessionId());
+
+                    rowsUpdated = statement.executeUpdate();
+                }
+
+                connection.commit();
+                return rowsUpdated > 0;
+
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
+    // DELETE (SOFT DELETE / CANCELLATION)
+    public boolean delete(
+            long sessionId,
+            long actorId
+    ) throws SQLException {
+
+        String sql = """
+                UPDATE class_session
+                SET session_status = 'CANCELLED'
+                WHERE session_id = ?
+                  AND session_status NOT IN ('CANCELLED', 'COMPLETED')
+                """;
+
+        try (Connection connection = DatabaseConnection.getConnection()) {
+
+            connection.setAutoCommit(false);
+
+            try {
+                setActorContext(connection, actorId);
+
+                int rowsUpdated;
+
+                try (PreparedStatement statement =
+                             connection.prepareStatement(sql)) {
+
+                    statement.setLong(1, sessionId);
+                    rowsUpdated = statement.executeUpdate();
+                }
+
+                connection.commit();
+                return rowsUpdated > 0;
+
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
+    // SET AUDIT ACTOR
+    private void setActorContext(
+            Connection connection,
+            long actorId
+    ) throws SQLException {
+
+        String sql = "SELECT set_config('app.actor_id', ?, true)";
+
+        try (PreparedStatement statement =
+                     connection.prepareStatement(sql)) {
+
+            statement.setString(1, String.valueOf(actorId));
+            statement.execute();
+        }
+    }
+
+    // MAP DATABASE ROW TO JAVA OBJECT
+    private ClassSession mapSession(
+            ResultSet resultSet
+    ) throws SQLException {
+
+        long roomValue = resultSet.getLong("room_id");
+        Long roomId = resultSet.wasNull() ? null : roomValue;
+
+        OffsetDateTime startTime =
+                resultSet.getObject("start_time", OffsetDateTime.class);
+
+        OffsetDateTime endTime =
+                resultSet.getObject("end_time", OffsetDateTime.class);
+
+        return new ClassSession(
+                resultSet.getLong("session_id"),
+                resultSet.getLong("class_type_id"),
+                roomId,
+                startTime,
+                endTime,
+                resultSet.getInt("capacity"),
+                resultSet.getString("delivery_mode"),
+                resultSet.getString("meeting_url"),
+                resultSet.getString("session_status")
+        );
     }
 }
