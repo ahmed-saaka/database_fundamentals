@@ -584,4 +584,74 @@ VALUES
 ON CONFLICT (batch_id, source_file, source_row_number)
 DO NOTHING;
 
+
+-- Validate staged bookings and quarantine records requiring review.
+-- Raw records are retained; this step does not create or modify bookings.
+
+BEGIN;
+
+WITH staged_records AS (
+    SELECT
+        source_raw_id,
+        raw_data,
+        COUNT(*) OVER (
+            PARTITION BY
+                raw_data ->> 'class_name',
+                raw_data ->> 'trainer',
+                raw_data ->> 'class_datetime'
+        ) AS session_booking_count,
+        MAX((raw_data ->> 'class_capacity')::INTEGER) OVER (
+            PARTITION BY
+                raw_data ->> 'class_name',
+                raw_data ->> 'trainer',
+                raw_data ->> 'class_datetime'
+        ) AS session_capacity,
+        COUNT(*) OVER (
+            PARTITION BY
+                LOWER(TRIM(raw_data ->> 'member_email')),
+                raw_data ->> 'class_name',
+                raw_data ->> 'trainer',
+                raw_data ->> 'class_datetime'
+        ) AS duplicate_booking_count
+    FROM import_booking_raw
+    WHERE batch_id = 'AKOMA_INITIAL_IMPORT'
+      AND source_file = 'class_bookings.csv'
+),
+identified_issues AS (
+    SELECT
+        source_raw_id,
+        'SESSION_OVER_CAPACITY' AS issue_code,
+        'All bookings for this session require review because the number of staged bookings exceeds the session capacity.' AS issue_description
+    FROM staged_records
+    WHERE session_booking_count > session_capacity
+
+    UNION ALL
+
+    SELECT
+        source_raw_id,
+        'DUPLICATE_MEMBER_BOOKING' AS issue_code,
+        'A case-insensitive duplicate member email exists for the same class, trainer, and session date and time.' AS issue_description
+    FROM staged_records
+    WHERE duplicate_booking_count > 1
+)
+INSERT INTO data_quarantine (
+    source_raw_id,
+    issue_code,
+    issue_description,
+    quarantined_at
+)
+SELECT DISTINCT
+    identified_issues.source_raw_id,
+    identified_issues.issue_code,
+    identified_issues.issue_description,
+    CURRENT_TIMESTAMP
+FROM identified_issues
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM data_quarantine existing
+    WHERE existing.source_raw_id = identified_issues.source_raw_id
+      AND existing.issue_code = identified_issues.issue_code
+);
+
 COMMIT;
+

@@ -260,8 +260,16 @@ CREATE TABLE member_plan_history (
         EXCLUDE USING GIST (
             member_id WITH =,
             valid_period WITH &&
-        )
-);
+        );
+
+
+CREATE TRIGGER trg_prevent_invalid_membership_history_changes
+BEFORE UPDATE OR DELETE
+ON member_plan_history
+FOR EACH ROW
+EXECUTE FUNCTION prevent_invalid_membership_history_changes();
+
+
 
 -- ------------------------------------------------------------
 -- 1.9 CLASS_SESSION
