@@ -152,15 +152,6 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER trg_prevent_invalid_membership_history_changes
-BEFORE UPDATE OR DELETE
-ON member_plan_history
-FOR EACH ROW
-EXECUTE FUNCTION prevent_invalid_membership_history_changes();
-
-
-
-
 -- ------------------------------------------------------------
 -- 1.6 ROOM
 -- Physical rooms used by in-person sessions.
